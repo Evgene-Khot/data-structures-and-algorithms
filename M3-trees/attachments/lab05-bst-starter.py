@@ -12,10 +12,12 @@
 from __future__ import annotations
 
 import argparse
+import math
 import random
 import statistics
 import time
 from collections import deque
+import matplotlib.pyplot as plt
 
 # ---------------------------------------------------------------------------
 # 1. Бинарное дерево поиска (реализуется вручную, без сторонних библиотек)
@@ -47,12 +49,37 @@ class BST:
     def insert(self, key: int) -> None:
         """Вставка ключа; повторная вставка существующего ключа игнорируется."""
         # TODO: спуск от корня до свободной позиции с сохранением инварианта
-        raise NotImplementedError
+        if self.root is None:
+            self.root = Node(key)
+            return
+
+        current = self.root
+        while True:
+            if key == current.key:
+                return
+            if key < current.key:
+                if current.left is None:
+                    current.left = Node(key)
+                    return
+                current = current.left
+            else:
+                if current.right is None:
+                    current.right = Node(key)
+                    return
+                current = current.right
 
     def search(self, key: int) -> bool:
         """Возвращает True, если ключ есть в дереве."""
         # TODO: спуск от корня со сравнением ключей
-        raise NotImplementedError
+        current = self.root
+        while current is not None:
+            if key == current.key:
+                return True
+            if key < current.key:
+                current = current.left
+            else:
+                current = current.right
+        return False
 
     def delete(self, key: int) -> None:
         """Удаление ключа. Обработать три случая:
@@ -64,29 +91,103 @@ class BST:
         Отсутствующий ключ игнорируется.
         """
         # TODO: реализовать все три случая
-        raise NotImplementedError
+        parent = None
+        current = self.root
+
+        while current is not None and current.key != key:
+            parent = current
+            if key < current.key:
+                current = current.left
+            else:
+                current = current.right
+
+        if current is None:
+            return
+
+        # Два ребёнка: находим минимум правого поддерева.
+        if current.left is not None and current.right is not None:
+            successor_parent = current
+            successor = current.right
+            while successor.left is not None:
+                successor_parent = successor
+                successor = successor.left
+
+            current.key = successor.key
+            parent = successor_parent
+            current = successor
+
+        # Теперь у удаляемого узла не более одного ребёнка.
+        child = current.left if current.left is not None else current.right
+        if parent is None:
+            self.root = child
+        elif parent.left is current:
+            parent.left = child
+        else:
+            parent.right = child
 
     # -- Обходы --------------------------------------------------------------
 
     def in_order(self) -> list[int]:
         """Симметричный обход (лево — узел — право): рекурсивно."""
         # TODO: для корректного BST результат — возрастающая последовательность
-        raise NotImplementedError
+        result = []
+
+        def visit(node: Node | None) -> None:
+            if node is None:
+                return
+            visit(node.left)
+            result.append(node.key)
+            visit(node.right)
+
+        visit(self.root)
+        return result
 
     def pre_order(self) -> list[int]:
         """Прямой обход (узел — лево — право): рекурсивно."""
         # TODO
-        raise NotImplementedError
+        result = []
+
+        def visit(node: Node | None) -> None:
+            if node is None:
+                return
+            result.append(node.key)
+            visit(node.left)
+            visit(node.right)
+
+        visit(self.root)
+        return result
 
     def post_order(self) -> list[int]:
         """Обратный обход (лево — право — узел): рекурсивно."""
         # TODO
-        raise NotImplementedError
+        result = []
+
+        def visit(node: Node | None) -> None:
+            if node is None:
+                return
+            visit(node.left)
+            visit(node.right)
+            result.append(node.key)
+
+        visit(self.root)
+        return result
 
     def level_order(self) -> list[int]:
         """Обход в ширину по уровням: итеративно через очередь (deque)."""
         # TODO: использовать collections.deque, без рекурсии
-        raise NotImplementedError
+        if self.root is None:
+            return []
+
+        result = []
+        queue = deque([self.root])
+        while queue:
+            node = queue.popleft()
+            result.append(node.key)
+            if node.left is not None:
+                queue.append(node.left)
+            if node.right is not None:
+                queue.append(node.right)
+        return result
 
     # -- Характеристики дерева ----------------------------------------------
 
@@ -96,12 +197,36 @@ class BST:
         Пустое дерево имеет высоту -1, дерево из одного узла — 0.
         """
         # TODO
-        raise NotImplementedError
+        if self.root is None:
+            return -1
+
+        max_depth = 0
+        stack = [(self.root, 0)]
+        while stack:
+            node, depth = stack.pop()
+            max_depth = max(max_depth, depth)
+            if node.left is not None:
+                stack.append((node.left, depth + 1))
+            if node.right is not None:
+                stack.append((node.right, depth + 1))
+        return max_depth
 
     def size(self) -> int:
         """Число узлов в дереве."""
         # TODO
-        raise NotImplementedError
+        if self.root is None:
+            return 0
+
+        count = 0
+        stack = [self.root]
+        while stack:
+            node = stack.pop()
+            count += 1
+            if node.left is not None:
+                stack.append(node.left)
+            if node.right is not None:
+                stack.append(node.right)
+        return count
 
 
 # ---------------------------------------------------------------------------
@@ -209,6 +334,56 @@ def run_benchmarks(seed: int) -> None:
     # TODO: сопоставить рост t_bst с высотой дерева, а t_list — с n;
     # TODO: в отчёте объяснить деградацию BST на упорядоченных ключах
     #       и гарантию высоты AVL-дерева (не более 1,44*log2(n)) — мостик к ДЗ 2.
+    plot_rng = random.Random(seed)
+    heights = []
+    bst_times = []
+    list_times = []
+
+    for n in SIZES:
+        keys = plot_rng.sample(range(10 * n), n)
+        queries = [plot_rng.randint(0, 10 * n) for _ in range(QUERIES)]
+        tree = BST()
+        for k in keys:
+            tree.insert(k)
+
+        def search_bst() -> None:
+            for q in queries:
+                tree.search(q)
+
+        def search_list() -> None:
+            for q in queries:
+                q in keys
+
+        heights.append(tree.height())
+        bst_times.append(bench(search_bst))
+        list_times.append(bench(search_list))
+
+    fig, axes = plt.subplots(1, 2, figsize=(12, 5))
+
+    axes[0].loglog(SIZES, bst_times, "o-", label="BST")
+    axes[0].loglog(SIZES, list_times, "s-", label="Список")
+    axes[0].set_title(f"Время {QUERIES} поисков")
+    axes[0].set_xlabel("Количество ключей, n")
+    axes[0].set_ylabel("Время, с")
+    axes[0].grid(True, which="both", alpha=0.3)
+    axes[0].legend()
+
+    axes[1].semilogx(SIZES, heights, "o-", label="Высота BST")
+    axes[1].semilogx(
+        SIZES, [math.log2(n) for n in SIZES], "--", label="log₂(n)"
+    )
+    axes[1].set_title("Высота дерева")
+    axes[1].set_xlabel("Количество ключей, n")
+    axes[1].set_ylabel("Высота, рёбра")
+    axes[1].grid(True, which="both", alpha=0.3)
+    axes[1].legend()
+
+    fig.suptitle(f"ЛР 5 — вариант {seed - 30}, seed = {seed}")
+    fig.tight_layout()
+    filename = f"lab05-bst-seed-{seed}.png"
+    fig.savefig(filename, dpi=160)
+    plt.close(fig)
+    print(f"\nГрафики сохранены в {filename}")
 
 
 def main() -> None:
