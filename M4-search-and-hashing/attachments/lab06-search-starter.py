@@ -18,6 +18,7 @@ import bisect
 import random
 import statistics
 import time
+import matplotlib.pyplot as plt
 
 # ---------------------------------------------------------------------------
 # 1. Алгоритмы поиска (реализуются вручную, без in/index/bisect в основной части)
@@ -31,7 +32,12 @@ def linear_search(a: list[int], key: int) -> tuple[int, int]:
     Ожидаемая сложность: TODO (обосновать в отчёте).
     """
     # TODO: реализовать проход слева направо со счётчиком сравнений
-    raise NotImplementedError
+    comparisons = 0
+    for i, value in enumerate(a):
+        comparisons += 1
+        if value == key:
+            return i, comparisons
+    return -1, comparisons
 
 
 def binary_search(a: list[int], key: int) -> tuple[int, int]:
@@ -44,7 +50,23 @@ def binary_search(a: list[int], key: int) -> tuple[int, int]:
     """
     # TODO: реализовать через инвариант границ lo <= hi (или lo < hi — но
     # TODO: тогда согласовать вычисление mid и сужение отрезка!)
-    raise NotImplementedError
+    lo = 0
+    hi = len(a) - 1
+    comparisons = 0
+
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        comparisons += 1
+        if a[mid] == key:
+            return mid, comparisons
+
+        comparisons += 1
+        if a[mid] < key:
+            lo = mid + 1
+        else:
+            hi = mid - 1
+
+    return -1, comparisons
 
 
 def interpolation_search(a: list[int], key: int) -> tuple[int, int]:
@@ -56,7 +78,37 @@ def interpolation_search(a: list[int], key: int) -> tuple[int, int]:
     key за пределы [a[lo], a[hi]]. Средняя сложность на равномерных данных: TODO.
     """
     # TODO: реализовать с зондом по формуле интерполяции и счётчиком сравнений
-    raise NotImplementedError
+    lo = 0
+    hi = len(a) - 1
+    comparisons = 0
+
+    while lo <= hi:
+        comparisons += 1
+        if key < a[lo]:
+            break
+
+        comparisons += 1
+        if key > a[hi]:
+            break
+
+        # Проверка равенства крайних ключей предотвращает деление на ноль.
+        comparisons += 1
+        if a[hi] == a[lo]:
+            # Ключ уже проверен на принадлежность диапазону.
+            return lo, comparisons
+
+        mid = lo + (key - a[lo]) * (hi - lo) // (a[hi] - a[lo])
+        comparisons += 1
+        if a[mid] == key:
+            return mid, comparisons
+
+        comparisons += 1
+        if a[mid] < key:
+            lo = mid + 1
+        else:
+            hi = mid - 1
+
+    return -1, comparisons
 
 
 # ---------------------------------------------------------------------------
@@ -186,6 +238,54 @@ def run_benchmarks(seed: int) -> None:
     # TODO: (matplotlib, отдельно для каждого распределения) и включить в отчёт;
     # TODO: объяснить, когда интерполяционный поиск превосходит бинарный
     # TODO: и на каких данных он деградирует к O(n).
+    plot_rng = random.Random(seed)
+    colors = {"linear": "C0", "binary": "C1", "interpolation": "C2"}
+
+    for distribution in ("uniform", "exponential"):
+        results = {}
+        for n in SIZES:
+            a = make_dataset(n, distribution, plot_rng)
+            for present in (True, False):
+                keys = pick_keys(a, plot_rng, N_KEYS, present)
+                for name, fn in ALGORITHMS:
+                    if name == "linear" and n > 30_000:
+                        continue
+
+                    points = results.setdefault((present, name), [])
+                    points.append((
+                        n,
+                        mean_comparisons(fn, a, keys),
+                        bench(fn, a, keys),
+                    ))
+
+        fig, axes = plt.subplots(2, 2, figsize=(12, 8), layout="constrained")
+        fig.suptitle(f"ЛР 6 — {distribution}, вариант {seed - 30}")
+
+        for (present, name), points in results.items():
+            sizes, comparisons, times = zip(*points)
+            row = 0 if present else 1
+            axes[row, 0].loglog(
+                sizes, comparisons, "o-", color=colors[name], label=name
+            )
+            axes[row, 1].loglog(
+                sizes, times, "o-", color=colors[name], label=name
+            )
+
+        for row, label in enumerate(("Ключ есть", "Ключ отсутствует")):
+            axes[row, 0].set_title(f"{label}: среднее число сравнений")
+            axes[row, 0].set_ylabel("Сравнений на один поиск")
+            axes[row, 1].set_title(f"{label}: время")
+            axes[row, 1].set_ylabel(f"Время {N_KEYS} поисков, с")
+
+            for ax in axes[row]:
+                ax.set_xlabel("Размер массива, n")
+                ax.grid(True, which="both", alpha=0.3)
+                ax.legend()
+
+        filename = f"lab06-{distribution}-seed-{seed}.png"
+        fig.savefig(filename, dpi=160)
+        plt.close(fig)
+        print(f"Графики сохранены в {filename}")
 
 
 def main() -> None:
