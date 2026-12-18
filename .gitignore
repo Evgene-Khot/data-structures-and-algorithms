@@ -24,3 +24,4 @@ validation-report.txt
 
 # Локально генерируемые данные (scripts/generate_data.py)
 data/generated/
+M4-search-and-hashing/attachments/lab08-chain-lengths-seed-50.csv
