@@ -16,6 +16,8 @@ import statistics
 import string
 import time
 
+import matplotlib.pyplot as plt
+
 # ---------------------------------------------------------------------------
 # 1. Хеш-функции для строковых ключей
 # ---------------------------------------------------------------------------
@@ -31,7 +33,10 @@ def poly_hash(key: str, mod: int) -> int:
     распределение ключей по бакетам (обосновать в отчёте).
     """
     # TODO: реализовать по схеме Горнера, беря остаток на каждом шаге
-    raise NotImplementedError
+    result = 0
+    for char in key:
+        result = (result * P + ord(char)) % mod
+    return result
 
 
 def bad_hash(key: str, mod: int) -> int:
@@ -85,17 +90,34 @@ class HashTable:
         """
         # TODO: найти ключ в своей цепочке; обновить либо добавить пару,
         # TODO: увеличить _size и при необходимости выполнить _rehash()
-        raise NotImplementedError
+        bucket = self._buckets[self._bucket_index(key)]
+        for i, (stored_key, _) in enumerate(bucket):
+            if stored_key == key:
+                bucket[i] = (key, value)
+                return
+        bucket.append((key, value))
+        self._size += 1
+        if self.load_factor > self._max_load_factor:
+            self._rehash()
 
     def get(self, key: str, default: object = None) -> object:
         """Вернуть значение по ключу или default, если ключа нет."""
         # TODO: просмотреть цепочку бакета ключа
-        raise NotImplementedError
+        for stored_key, value in self._buckets[self._bucket_index(key)]:
+            if stored_key == key:
+                return value
+        return default
 
     def delete(self, key: str) -> None:
         """Удалить ключ; если ключа нет — возбудить KeyError."""
         # TODO: удалить пару из цепочки, уменьшить _size
-        raise NotImplementedError
+        bucket = self._buckets[self._bucket_index(key)]
+        for i, (stored_key, _) in enumerate(bucket):
+            if stored_key == key:
+                del bucket[i]
+                self._size -= 1
+                return
+        raise KeyError(key)
 
     def __len__(self) -> int:
         return self._size
@@ -103,7 +125,11 @@ class HashTable:
     def _rehash(self) -> None:
         """Удвоить число бакетов и заново распределить все пары."""
         # TODO: создать новые бакеты и переложить пары по новым индексам
-        raise NotImplementedError
+        old_buckets = self._buckets
+        self._buckets = [[] for _ in range(2 * len(old_buckets))]
+        for bucket in old_buckets:
+            for key, value in bucket:
+                self._buckets[self._bucket_index(key)].append((key, value))
 
     def chain_lengths(self) -> list[int]:
         """Длины всех цепочек — сырьё для гистограммы."""
@@ -200,7 +226,38 @@ def chain_length_experiment(seed: int, n_keys: int = 2000, capacity: int = 512) 
               f"пустых бакетов = {lengths.count(0)} из {capacity}")
         # TODO: построить гистограмму длин цепочек (matplotlib) и включить в отчёт;
         # TODO: объяснить различие распределений качеством хеш-функций.
+        if name == "bad_hash":
+            plot_chain_lengths(seed, keys, capacity, lengths)
 
+def plot_chain_lengths(seed: int, keys: list[str], capacity: int,
+                       bad_lengths: list[int]) -> None:
+    # Каркас не сохраняет полиномиальные цепочки. Для графика нужны только их длины.
+    poly_lengths = [0] * capacity
+    for key in keys:
+        poly_lengths[poly_hash(key, capacity)] += 1
+    distributions = {"poly_hash": poly_lengths, "bad_hash": bad_lengths}
+    basename = f"lab08-chain-lengths-seed-{seed}"
+    with open(f"{basename}.csv", "w", encoding="utf-8", newline="") as file:
+        print("variant,seed,hash_function,bucket_index,chain_length", file=file)
+        for name, lengths in distributions.items():
+            for i, length in enumerate(lengths):
+                print(seed - 30, seed, name, i, length, sep=",", file=file)
+
+    colors = {"poly_hash": "C0", "bad_hash": "C1"}
+    fig, axes = plt.subplots(1, 2, figsize=(12, 4), sharey=True, layout="constrained")
+    for ax, (name, lengths) in zip(axes, distributions.items()):
+        bins = [i - 0.5 for i in range(max(lengths) + 2)]
+        ax.hist(lengths, bins=bins, color=colors[name])
+        ax.set_title(f"{name} — пустых: {lengths.count(0)}, максимум: {max(lengths)}")
+        ax.set_xlabel("Длина цепочки")
+        ax.grid(axis="y", alpha=0.3)
+    axes[0].set_yscale("symlog", linthresh=1)
+    axes[0].set_ylabel("Число бакетов")
+    fig.suptitle(f"Распределение длин цепочек: {len(keys)} ключей, {capacity} бакетов, seed={seed}")
+    filename = f"{basename}.png"
+    fig.savefig(filename, dpi=160)
+    plt.close(fig)
+    print(f"Гистограммы сохранены в {filename}")
 
 # ---------------------------------------------------------------------------
 # 5. Бенчмарк: среднее время операций от α (методика — docs/reproducibility.md)
@@ -251,6 +308,117 @@ def run_benchmarks(seed: int) -> None:
     # TODO: аналогично замерить put; построить график «время от α»;
     # TODO: в отчёте объяснить рост времени с α и разрыв с dict
     #       (реализация на C, открытая адресация, кэширование хешей).
+    _check_variant(seed)
+    # Отдельный проход для графика: get и put на одинаковых ключах,
+    # упорядоченных перед выбором проб независимо от PYTHONHASHSEED.
+    _export_timings(seed)
+
+
+def _check_variant(seed: int) -> None:
+    """Сверить операции и инварианты после каждого шага на своём seed."""
+    rng = random.Random(seed)
+    keys = sorted(random_keys(rng, 40))
+    table, etalon = HashTable(), {}
+    missing = object()
+    for _ in range(2000):
+        key = rng.choice(keys)
+        op = rng.randrange(3)
+        if op == 0:
+            value = rng.randint(0, 999)
+            table.put(key, value)
+            etalon[key] = value
+        elif op == 1:
+            assert table.get(key, missing) == etalon.get(key, missing)
+        elif key in etalon:
+            table.delete(key)
+            del etalon[key]
+        else:
+            try:
+                table.delete(key)
+            except KeyError:
+                pass
+            else:
+                raise AssertionError(f"delete({key!r}) не вызвал KeyError")
+        assert len(table) == len(etalon)
+        check_invariants(table)
+        for candidate in keys:
+            assert table.get(candidate, missing) == etalon.get(candidate, missing)
+    print(f"variant_self_check: OK (seed={seed}, 2000 операций)")
+
+
+def _export_timings(seed: int) -> None:
+    """Измерить успешный get и обновление put при неизменном α таблицы."""
+    rng = random.Random(seed)
+    rows = []
+    results = {}
+    for alpha in ALPHAS:
+        n = int(CAPACITY * alpha)
+        keys = sorted(random_keys(rng, n))
+        table = HashTable(capacity=CAPACITY, max_load_factor=float("inf"))
+        etalon = dict.fromkeys(keys, 0)
+        for key in keys:
+            table.put(key, 0)
+        probes = [rng.choice(keys) for _ in range(N_PROBES)]
+        actual_alpha = table.load_factor
+
+        def get_table() -> None:
+            for key in probes:
+                table.get(key)
+
+        def get_dict() -> None:
+            for key in probes:
+                etalon.get(key)
+
+        def put_table() -> None:
+            for key in probes:
+                table.put(key, 1)
+
+        def put_dict() -> None:
+            for key in probes:
+                etalon[key] = 1
+
+        cases = (
+            ("get_hit", "HashTable", get_table),
+            ("get_hit", "dict", get_dict),
+            ("put_update", "HashTable", put_table),
+            ("put_update", "dict", put_dict),
+        )
+        for operation, implementation, batch in cases:
+            duration = bench(batch) * 1e6 / N_PROBES
+            points = results.setdefault((operation, implementation), [])
+            points.append((actual_alpha, duration))
+            rows.append((
+                seed - 30, seed, alpha, actual_alpha, CAPACITY, n,
+                operation, implementation, N_PROBES, REPEATS, duration,
+            ))
+        assert len(table) == len(etalon) == n
+        check_invariants(table)
+        assert all(table.get(key) == value for key, value in etalon.items())
+
+    basename = f"lab08-timings-seed-{seed}"
+    with open(f"{basename}.csv", "w", encoding="utf-8", newline="") as file:
+        print("variant,seed,alpha_target,alpha_actual,capacity,key_count,operation,"
+              "implementation,operations_per_repeat,repeats,median_us_per_operation", file=file)
+        for values in rows:
+            print(*values, sep=",", file=file)
+
+    fig, axes = plt.subplots(1, 2, figsize=(12, 4), sharey=True, layout="constrained")
+    panels = [("get_hit", "get: ключ найден"), ("put_update", "put: обновление ключа")]
+    for ax, (operation, title) in zip(axes, panels):
+        for name, style in [("HashTable", "o-"), ("dict", "s--")]:
+            actual_alphas, times = zip(*results[operation, name])
+            ax.loglog(actual_alphas, times, style, label=name)
+        ax.set_xticks(actual_alphas, labels=[f"{alpha:g}" for alpha in ALPHAS])
+        ax.set_title(title)
+        ax.set_xlabel("α таблицы HashTable (приближённо)")
+        ax.grid(True, which="both", alpha=0.3)
+        ax.legend()
+    axes[0].set_ylabel("Медианное время, мкс/операция")
+    fig.suptitle(f"Время операций от загрузки: {CAPACITY} бакетов, seed={seed}")
+    filename = f"{basename}.png"
+    fig.savefig(filename, dpi=160)
+    plt.close(fig)
+    print(f"Графики сохранены в {filename}")
 
 
 def main() -> None:
